@@ -10,7 +10,17 @@ import { TitleScreen } from './components/TitleScreen';
 import { VirtualControls } from './components/VirtualControls';
 import { soundEngine } from './game/audio';
 import { LocalHudSnapshot, SunFlareState, VoxelFpsEngine } from './game/engine';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  LanInfoResponse,
+  ServerMode,
+  buildHttpBaseUrl,
+  buildWsUrl,
+  loadLanConfig,
+  normalizeLanHost,
+  saveLanConfig,
+} from './shared/lanServer';
 import {
   enterFullscreen,
   isFullscreenActive,
@@ -107,6 +117,10 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [lanConfig, setLanConfig] = useState(() => loadLanConfig());
+  const [connectNonce, setConnectNonce] = useState(0);
+  const [lanInfo, setLanInfo] = useState<LanInfoResponse | null>(null);
+  const isOnline = useOnlineStatus();
   const seenEventIdsRef = useRef<Set<string>>(new Set());
   const [playerName, setPlayerName] = useState(() => {
     try {
@@ -208,6 +222,33 @@ export default function App() {
     saveSettings(settings);
     engineRef.current?.applySettings(settings);
   }, [settings]);
+
+  useEffect(() => {
+    saveLanConfig(lanConfig);
+  }, [lanConfig]);
+
+  // Discover local LAN / Hotspot host IPs when running against a local BlockOps server
+  useEffect(() => {
+    let cancelled = false;
+    const base = buildHttpBaseUrl(lanConfig.mode, lanConfig.host);
+    if (!base) {
+      setLanInfo(null);
+      return;
+    }
+    fetch(`${base}/api/lan-info`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: LanInfoResponse | null) => {
+        if (!cancelled && data && data.ok) {
+          setLanInfo(data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLanInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lanConfig.mode, lanConfig.host, connectNonce]);
 
   const sendMsg = useCallback((msg: ClientMessage) => {
     const ws = wsRef.current;
@@ -359,10 +400,16 @@ export default function App() {
       }
       clearSocket(wsRef.current);
 
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = buildWsUrl(lanConfig.mode, lanConfig.host);
+      if (!wsUrl) {
+        setConnected(false);
+        setReconnecting(false);
+        setLatencyMs(null);
+        return;
+      }
       let ws: WebSocket;
       try {
-        ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+        ws = new WebSocket(wsUrl);
       } catch (err) {
         console.warn('[MP] connect failed:', (err as Error)?.message ?? err);
         setConnected(false);
@@ -590,7 +637,7 @@ export default function App() {
       clearSocket(wsRef.current);
       wsRef.current = null;
     };
-  }, []);
+  }, [lanConfig.mode, lanConfig.host, connectNonce]);
 
   // Auto-fade kill feed entries after 3 seconds
   useEffect(() => {
@@ -969,6 +1016,25 @@ export default function App() {
           settings={settings}
           isFullscreen={isFullscreen}
           showInstallButton={showInstallButton}
+          isOnline={isOnline}
+          serverMode={lanConfig.mode}
+          lanHost={lanConfig.host}
+          lanInfo={lanInfo}
+          onChangeServerMode={(nextMode: ServerMode) => {
+            setRooms([]);
+            setErrorMsg(null);
+            setConnected(false);
+            setLanConfig((prev) => ({ ...prev, mode: nextMode }));
+            setConnectNonce((n) => n + 1);
+          }}
+          onConnectLanHost={(rawHost: string) => {
+            const normalized = normalizeLanHost(rawHost);
+            setRooms([]);
+            setErrorMsg(null);
+            setConnected(false);
+            setLanConfig({ mode: 'lan', host: normalized });
+            setConnectNonce((n) => n + 1);
+          }}
           onOpenSettings={() => setSettingsOpen(true)}
           onSetControlMode={handleSetControlMode}
           onToggleFullscreen={handleToggleFullscreen}
@@ -1119,6 +1185,13 @@ export default function App() {
         }}
         onClose={() => setFullscreenGuideOpen(false)}
       />
+      {/* Offline Indicator — reassures player that Solo & Hotspot LAN work without internet */}
+      {!isOnline && !room && !survival?.active && (
+        <div className="pointer-events-none fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-lg border border-amber-400/50 bg-[#0b0f17]/92 px-3 py-1.5 text-[11px] font-semibold text-amber-200 shadow-lg">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+          <span>Offline Mode · Solo &amp; Hotspot LAN Ready</span>
+        </div>
+      )}
     </div>
   );
 }

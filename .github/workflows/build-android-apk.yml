@@ -1,0 +1,85 @@
+name: Build Android APK (BlockOps)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies & build web bundle
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Add Capacitor Android project
+        run: |
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          npx cap add android
+          npx cap sync android
+
+      - name: Configure landscape, cleartext LAN hotspot & Wi-Fi permissions
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          node -e "
+            const fs = require('fs');
+            let xml = fs.readFileSync('$MANIFEST', 'utf8');
+            if (!xml.includes('usesCleartextTraffic')) {
+              xml = xml.replace('<application', '<application android:usesCleartextTraffic=\"true\"');
+            }
+            if (!xml.includes('screenOrientation')) {
+              xml = xml.replace('android:name=\".MainActivity\"', 'android:name=\".MainActivity\" android:screenOrientation=\"sensorLandscape\"');
+            }
+            for (const perm of [
+              'android.permission.ACCESS_NETWORK_STATE',
+              'android.permission.ACCESS_WIFI_STATE',
+              'android.permission.CHANGE_WIFI_MULTICAST_STATE',
+            ]) {
+              if (!xml.includes(perm)) {
+                xml = xml.replace('<application', '<uses-permission android:name=\"' + perm + '\" />\n    <application');
+              }
+            }
+            fs.writeFileSync('$MANIFEST', xml);
+          "
+
+      - name: Copy BlockOps Android app icons
+        run: |
+          for DIR in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
+            mkdir -p "$DIR"
+            cp public/pwa-512x512.png "$DIR/ic_launcher.png"
+            cp public/pwa-maskable-512x512.png "$DIR/ic_launcher_round.png"
+            cp public/pwa-512x512.png "$DIR/ic_launcher_foreground.png"
+          done
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload BlockOps APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlockOps-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk

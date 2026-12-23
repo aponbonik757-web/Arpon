@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   ChevronUp,
@@ -106,6 +106,7 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
   const joyOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const lookPointerId = useRef<number | null>(null);
   const lastLookPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const lastLookEventAt = useRef<number>(0);
   const rightFirePointerId = useRef<number | null>(null);
   const lastFireLookPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const leftFirePointerId = useRef<number | null>(null);
@@ -117,6 +118,67 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
   const [sprintingJoy, setSprintingJoy] = useState(false);
   const [firingRight, setFiringRight] = useState(false);
   const [firingLeft, setFiringLeft] = useState(false);
+
+  const clearAllPointers = () => {
+    joyPointerId.current = null;
+    lookPointerId.current = null;
+    rightFirePointerId.current = null;
+    leftFirePointerId.current = null;
+    if (activeFiresRef.current > 0) {
+      activeFiresRef.current = 0;
+      onFireChange(false);
+    }
+    setJoyActive(false);
+    setSprintingJoy(false);
+    setThumbOffset({ x: 0, y: 0 });
+    setFiringRight(false);
+    setFiringLeft(false);
+    onJoystickMove(0, 0);
+  };
+
+  useEffect(() => {
+    if (!active) {
+      clearAllPointers();
+      return;
+    }
+
+    const handleGlobalRelease = (e: PointerEvent) => {
+      if (lookPointerId.current === e.pointerId) {
+        lookPointerId.current = null;
+      }
+      if (joyPointerId.current === e.pointerId) {
+        joyPointerId.current = null;
+        setJoyActive(false);
+        setSprintingJoy(false);
+        setThumbOffset({ x: 0, y: 0 });
+        onJoystickMove(0, 0);
+      }
+      if (rightFirePointerId.current === e.pointerId) {
+        rightFirePointerId.current = null;
+        setFiringRight(false);
+        activeFiresRef.current = Math.max(0, activeFiresRef.current - 1);
+        if (activeFiresRef.current === 0) onFireChange(false);
+      }
+      if (leftFirePointerId.current === e.pointerId) {
+        leftFirePointerId.current = null;
+        setFiringLeft(false);
+        activeFiresRef.current = Math.max(0, activeFiresRef.current - 1);
+        if (activeFiresRef.current === 0) onFireChange(false);
+      }
+    };
+
+    const handleBlur = () => clearAllPointers();
+
+    window.addEventListener('pointerup', handleGlobalRelease);
+    window.addEventListener('pointercancel', handleGlobalRelease);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalRelease);
+      window.removeEventListener('pointercancel', handleGlobalRelease);
+      window.removeEventListener('blur', handleBlur);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
   if (!active) return null;
 
@@ -197,20 +259,36 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden select-none touch-none">
-      {/* RIGHT-HALF / FULL-SCREEN DRAG-TO-LOOK SURFACE (center crosshair clear) */}
+      {/* RIGHT-HALF / FULL-SCREEN DRAG-TO-LOOK SURFACE (works independently of Fire & Joystick) */}
       <div
-        className="pointer-events-auto absolute inset-0 touch-none"
+        className="pointer-events-auto fixed inset-0 touch-none"
+        style={{ touchAction: 'none' }}
         onPointerDown={(e) => {
-          if (lookPointerId.current !== null) return;
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          const now = performance.now();
+          // Allow takeover if a prior touch ended without firing up/cancel/lostpointercapture
+          if (
+            lookPointerId.current !== null &&
+            lookPointerId.current !== e.pointerId &&
+            now - lastLookEventAt.current < 450
+          ) {
+            return;
+          }
           lookPointerId.current = e.pointerId;
           lastLookPos.current = { x: e.clientX, y: e.clientY };
-          e.currentTarget.setPointerCapture(e.pointerId);
+          lastLookEventAt.current = now;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore browsers that disallow capture on interrupted pointers
+          }
         }}
         onPointerMove={(e) => {
           if (lookPointerId.current !== e.pointerId) return;
           const dx = e.clientX - lastLookPos.current.x;
           const dy = e.clientY - lastLookPos.current.y;
           lastLookPos.current = { x: e.clientX, y: e.clientY };
+          lastLookEventAt.current = performance.now();
           if (dx !== 0 || dy !== 0) {
             onLookDelta(dx * 1.35, dy * 1.35, false);
           }
@@ -221,12 +299,15 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
         onPointerCancel={(e) => {
           if (lookPointerId.current === e.pointerId) lookPointerId.current = null;
         }}
+        onLostPointerCapture={(e) => {
+          if (lookPointerId.current === e.pointerId) lookPointerId.current = null;
+        }}
       />
 
       {/* DYNAMIC FLOATING JOYSTICK ZONE (unlocked left half below minimap) */}
       <div
-        className="pointer-events-auto absolute touch-none"
-        style={{ left: 0, width: '48%', top: 96, bottom: 0 }}
+        className="pointer-events-auto fixed touch-none"
+        style={{ left: 0, width: '44%', top: 96, bottom: 0, touchAction: 'none' }}
         onPointerDown={(e) => {
           e.stopPropagation();
           if (joyPointerId.current !== null) return;
@@ -235,7 +316,11 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
           setJoyOrigin({ x: e.clientX, y: e.clientY });
           setThumbOffset({ x: 0, y: 0 });
           setJoyActive(true);
-          e.currentTarget.setPointerCapture(e.pointerId);
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
           onJoystickMove(0, 0);
         }}
         onPointerMove={(e) => {
@@ -252,6 +337,11 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
           if (joyPointerId.current !== e.pointerId) return;
           e.stopPropagation();
           resetJoystick();
+        }}
+        onLostPointerCapture={(e) => {
+          if (joyPointerId.current === e.pointerId) {
+            resetJoystick();
+          }
         }}
       />
 
@@ -348,7 +438,11 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
             e.stopPropagation();
             if (leftFirePointerId.current !== null) return;
             leftFirePointerId.current = e.pointerId;
-            e.currentTarget.setPointerCapture(e.pointerId);
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
             setFiringLeft(true);
             beginFire();
           }}
@@ -362,6 +456,13 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
           }}
           onPointerCancel={(e) => {
             e.stopPropagation();
+            if (leftFirePointerId.current === e.pointerId) {
+              leftFirePointerId.current = null;
+              setFiringLeft(false);
+              endFire();
+            }
+          }}
+          onLostPointerCapture={(e) => {
             if (leftFirePointerId.current === e.pointerId) {
               leftFirePointerId.current = null;
               setFiringLeft(false);
@@ -391,7 +492,11 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
             if (rightFirePointerId.current !== null) return;
             rightFirePointerId.current = e.pointerId;
             lastFireLookPos.current = { x: e.clientX, y: e.clientY };
-            e.currentTarget.setPointerCapture(e.pointerId);
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
             setFiringRight(true);
             beginFire();
           }}
@@ -415,6 +520,13 @@ export const VirtualControls: React.FC<VirtualControlsProps> = ({
           }}
           onPointerCancel={(e) => {
             e.stopPropagation();
+            if (rightFirePointerId.current === e.pointerId) {
+              rightFirePointerId.current = null;
+              setFiringRight(false);
+              endFire();
+            }
+          }}
+          onLostPointerCapture={(e) => {
             if (rightFirePointerId.current === e.pointerId) {
               rightFirePointerId.current = null;
               setFiringRight(false);

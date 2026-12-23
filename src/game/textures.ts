@@ -645,10 +645,10 @@ export function createVoxelAtlas(
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.NearestFilter;
   tex.generateMipmaps = false;
-  tex.anisotropy = Math.min(isPhoneMode ? 1 : 4, renderer.capabilities.getMaxAnisotropy());
+  tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   tex.needsUpdate = true;
 
-  const useStandard = !isPhoneMode && quality !== 'performance' && shaderLevel === 'high';
+  const useStandard = quality !== 'performance' && shaderLevel === 'high';
   const material = useStandard
     ? new THREE.MeshStandardMaterial({
         map: tex,

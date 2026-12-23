@@ -804,14 +804,9 @@ export class VoxelFpsEngine {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
-    const initPhone =
-      typeof window !== 'undefined' &&
-      (window.matchMedia('(pointer: coarse)').matches ||
-        window.navigator.maxTouchPoints > 0 ||
-        this.settings.controlMode === 'phone');
-
+    const initQ = this.settings.graphicsQuality;
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && !initPhone,
+      antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -821,17 +816,19 @@ export class VoxelFpsEngine {
     this.renderer.setPixelRatio(
       this.isSoftwareGl
         ? 1
-        : initPhone
-          ? Math.min(window.devicePixelRatio, 1.5)
-          : Math.min(window.devicePixelRatio, 2.0)
+        : initQ === 'ultra'
+          ? Math.min(window.devicePixelRatio, 2.0)
+          : initQ === 'high'
+            ? Math.min(window.devicePixelRatio, 1.5)
+            : 1
     );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !initPhone;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && initQ !== 'performance';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     configureMinecraftMobRenderer(
       this.renderer.capabilities.getMaxAnisotropy(),
-      !this.isSoftwareGl && !initPhone
+      !this.isSoftwareGl && initQ !== 'performance'
     );
     const initW = Math.max(1, container.clientWidth || window.innerWidth);
     const initH = Math.max(1, container.clientHeight || window.innerHeight);
@@ -960,20 +957,17 @@ export class VoxelFpsEngine {
       this.exitPointerLock();
     }
 
-    const isPhone = next.controlMode === 'phone';
     if (!this.isSoftwareGl) {
       const q = next.graphicsQuality;
       const highShaders = (next.shaderLevel ?? 'high') === 'high';
       this.renderer.setPixelRatio(
-        isPhone
-          ? Math.min(window.devicePixelRatio, 1.5)
-          : q === 'ultra'
-            ? Math.min(window.devicePixelRatio, 2.0)
-            : q === 'high'
-              ? Math.min(window.devicePixelRatio, 1.5)
-              : 1
+        q === 'ultra'
+          ? Math.min(window.devicePixelRatio, 2.0)
+          : q === 'high'
+            ? Math.min(window.devicePixelRatio, 1.5)
+            : 1
       );
-      const enableShadows = !isPhone && q !== 'performance' && highShaders;
+      const enableShadows = q !== 'performance' && highShaders;
       this.renderer.shadowMap.enabled = enableShadows;
       this.sunLight.castShadow = enableShadows;
       configureMinecraftMobRenderer(
@@ -988,7 +982,7 @@ export class VoxelFpsEngine {
       for (const bucket of this.bossRigPool.values()) {
         for (const r of bucket) r.setShadowsEnabled(enableShadows);
       }
-      const targetShadowSize = !isPhone && q === 'ultra' ? 2048 : 1024;
+      const targetShadowSize = q === 'ultra' ? 2048 : 1024;
       if (this.sunLight.shadow.mapSize.width !== targetShadowSize) {
         this.sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
         if (this.sunLight.shadow.map) {
@@ -1176,14 +1170,13 @@ export class VoxelFpsEngine {
     }
     this.currentMapId = mapId;
     this.mapData = generateVoxelMap(mapId);
-    const isPhone = this.settings.controlMode === 'phone';
     const shaderLevel = this.settings.shaderLevel ?? 'high';
     this.builtMap = buildVoxelArena(
       mapId,
       this.renderer,
       this.isSoftwareGl,
       this.settings.graphicsQuality,
-      isPhone,
+      false,
       shaderLevel
     );
     this.scene.add(this.builtMap.group);
@@ -1200,13 +1193,13 @@ export class VoxelFpsEngine {
     if (shaderLevel === 'high') {
       this.scene.fog = new THREE.FogExp2(
         this.builtMap.fogColor,
-        isPhone ? Math.max(this.builtMap.fogDensity, 0.009) : this.builtMap.fogDensity
+        this.builtMap.fogDensity
       );
     } else {
       this.scene.fog = new THREE.Fog(
         this.builtMap.fogColor,
-        isPhone ? Math.min(this.builtMap.fogNear, 46) : this.builtMap.fogNear,
-        isPhone ? Math.min(this.builtMap.fogFar, 96) : this.builtMap.fogFar
+        this.builtMap.fogNear,
+        this.builtMap.fogFar
       );
     }
     this.lastShadowCenterX = 9999;
@@ -4823,9 +4816,8 @@ export class VoxelFpsEngine {
         console.warn('[engine] frame simulation error:', (err as Error)?.message ?? err);
       }
 
-      const isPhoneMode = this.settings.controlMode === 'phone';
       const highShaderMode = (this.settings.shaderLevel ?? 'high') === 'high';
-      if (!this.isSoftwareGl && !isPhoneMode && this.settings.graphicsQuality !== 'performance' && highShaderMode) {
+      if (!this.isSoftwareGl && this.settings.graphicsQuality !== 'performance' && highShaderMode) {
         const cx = this.inMatch ? Math.round(this.pos.x * 0.5) * 2 : 0;
         const cz = this.inMatch ? Math.round(this.pos.z * 0.5) * 2 : 0;
         const movedShadow =
@@ -4856,7 +4848,6 @@ export class VoxelFpsEngine {
 
       if (
         !this.isSoftwareGl &&
-        !isPhoneMode &&
         this.settings.graphicsQuality === 'ultra' &&
         highShaderMode &&
         this.composer

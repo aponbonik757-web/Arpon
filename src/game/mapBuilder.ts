@@ -750,7 +750,7 @@ export function buildVoxelArena(
   const mapData = generateVoxelMap(mapId);
   const atlas = createVoxelAtlas(renderer, quality, isPhoneMode, shaderLevel);
   const atmo = MAP_ATMOSPHERES[mapId];
-  const enableShadows = !isSoftwareGl && !isPhoneMode && quality !== 'performance' && shaderLevel === 'high';
+  const enableShadows = !isSoftwareGl && quality !== 'performance' && shaderLevel === 'high';
   const highShaders = shaderLevel === 'high';
 
   const geometries: THREE.BufferGeometry[] = [];
@@ -909,7 +909,7 @@ export function buildVoxelArena(
     transparent: true,
     opacity: Math.max(0.5, atmo.cloudOpacity - 0.14),
   });
-  const cloudCount = isPhoneMode ? 14 : highShaders ? 28 : 18;
+  const cloudCount = highShaders ? 28 : 18;
   const cloudsTop = new THREE.InstancedMesh(cloudTopGeo, cloudTopMat, cloudCount);
   const cloudsBot = new THREE.InstancedMesh(cloudBotGeo, cloudBotMat, cloudCount);
   const dummy = new THREE.Object3D();
@@ -977,7 +977,7 @@ export function buildVoxelArena(
       depthWrite: false,
     });
     extraMaterials.push(lampMat);
-    const maxSprites = isPhoneMode ? 10 : 20;
+    const maxSprites = 20;
     for (let i = 0; i < Math.min(glowCoords.length, maxSprites); i++) {
       const [gx, gy, gz] = glowCoords[i];
       const sp = new THREE.Sprite(lampMat);
@@ -988,7 +988,7 @@ export function buildVoxelArena(
   }
 
   const beaconLights: THREE.PointLight[] = [];
-  if (!isPhoneMode && quality !== 'performance') {
+  if (quality !== 'performance') {
     const beaconCoords =
       mapData.isLarge && mapData.hardpoints.length > 0
         ? mapData.hardpoints.map((hp) => [hp.x, 4.5, hp.z] as [number, number, number])

@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  Check,
+  Copy,
   Download,
   Gamepad2,
+  Globe,
   Maximize2,
   Minimize2,
   Play,
@@ -17,7 +20,9 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wifi,
 } from 'lucide-react';
+import { LanInfoResponse, ServerMode } from '../shared/lanServer';
 import { ProgressionData, levelFromXp, xpForLevel } from '../shared/progression';
 import { ControlMode, GameSettings, formatKeyCode } from '../shared/settings';
 import {
@@ -61,6 +66,12 @@ interface TitleScreenProps {
   settings: GameSettings;
   isFullscreen: boolean;
   showInstallButton: boolean;
+  isOnline: boolean;
+  serverMode: ServerMode;
+  lanHost: string;
+  lanInfo: LanInfoResponse | null;
+  onChangeServerMode: (mode: ServerMode) => void;
+  onConnectLanHost: (host: string) => void;
   onSetControlMode: (mode: ControlMode) => void;
   onToggleFullscreen: () => void;
   onInstallApp: () => void;
@@ -95,6 +106,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   settings,
   isFullscreen,
   showInstallButton,
+  isOnline,
+  serverMode,
+  lanHost,
+  lanInfo,
+  onChangeServerMode,
+  onConnectLanHost,
   onSetControlMode,
   onToggleFullscreen,
   onInstallApp,
@@ -109,6 +126,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [screen, setScreen] = useState<MenuScreen>(initialJoinCode ? 'multi' : 'home');
   const [roomName, setRoomName] = useState('');
   const [joinCode, setJoinCode] = useState(initialJoinCode);
+  const [lanHostInput, setLanHostInput] = useState(lanHost || '192.168.43.1:3000');
+  const [copiedHost, setCopiedHost] = useState<string | null>(null);
   const [format, setFormat] = useState<RoomFormat>('squad');
   const [mapId, setMapId] = useState<MapId>('magma');
   const [botCount, setBotCount] = useState(2);
@@ -119,6 +138,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [weaponCat, setWeaponCat] = useState<
     'all' | 'assault' | 'smg' | 'shotgun' | 'sniper' | 'lmg' | 'special'
   >('all');
+  const handleCopyHost = (text: string) => {
+    try {
+      navigator.clipboard?.writeText(text);
+    } catch {
+      // ignore clipboard errors on non-HTTPS LAN origins
+    }
+    setCopiedHost(text);
+    window.setTimeout(() => setCopiedHost((prev) => (prev === text ? null : prev)), 1800);
+  };
   const filteredSoloMaps = ALL_MAPS.filter((m) => {
     if (soloMapFilter === 'large') return Boolean(MAP_LABELS[m].isLarge);
     if (soloMapFilter === 'classic') return !MAP_LABELS[m].isLarge;
@@ -360,10 +388,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
             <div className="mt-6 flex items-center justify-between border-t border-white/10 pt-4">
               <span className="font-mono-num text-xs font-semibold text-slate-400">
-                {connected ? `${rooms.length} Open Room${rooms.length === 1 ? '' : 's'}` : 'Connecting...'}
+                {serverMode === 'lan'
+                  ? connected
+                    ? `LAN · ${rooms.length} Room${rooms.length === 1 ? '' : 's'}`
+                    : 'LAN / Hotspot Mode'
+                  : connected
+                    ? `${rooms.length} Open Room${rooms.length === 1 ? '' : 's'}`
+                    : !isOnline
+                      ? 'Offline · Use Hotspot LAN'
+                      : 'Connecting...'}
               </span>
               <span className="rounded-lg bg-white/12 px-4 py-2 font-display text-xs font-bold text-white group-hover:bg-amber-500 group-hover:text-slate-950">
-                Enter Online
+                {serverMode === 'lan' || !isOnline ? 'Hotspot / LAN' : 'Enter Online'}
               </span>
             </div>
           </button>
@@ -591,6 +627,114 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {screen === 'multi' && (
         <div className="mx-auto my-auto w-full max-w-4xl rounded-2xl border border-white/15 bg-[#0f1623]/94 p-5 shadow-2xl">
+          {/* Server Mode Bar: Online vs Offline Hotspot / LAN */}
+          <div className="mb-3 rounded-xl border border-white/10 bg-[#090d16]/90 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg border border-white/12 bg-[#0f1623] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => onChangeServerMode('online')}
+                  className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-bold transition-colors ${
+                    serverMode === 'online'
+                      ? 'bg-blue-500 text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>Online Server</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeServerMode('lan')}
+                  className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-bold transition-colors ${
+                    serverMode === 'lan'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Wifi className="h-3.5 w-3.5" />
+                  <span>Hotspot / LAN (No Internet)</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px] font-semibold">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    connected ? 'bg-emerald-400' : 'animate-pulse bg-amber-400'
+                  }`}
+                />
+                <span className={connected ? 'text-emerald-300' : 'text-amber-300'}>
+                  {connected
+                    ? serverMode === 'lan'
+                      ? `Connected · ${lanHost || 'LAN'}`
+                      : 'Online Connected'
+                    : serverMode === 'lan'
+                      ? lanHost
+                        ? `Trying ${lanHost}...`
+                        : 'Enter Host IP below'
+                      : !isOnline
+                        ? 'No Internet — Switch to Hotspot / LAN'
+                        : 'Connecting...'}
+                </span>
+              </div>
+            </div>
+
+            {serverMode === 'lan' && (
+              <div className="mt-2.5 space-y-2 border-t border-white/10 pt-2.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (lanHostInput.trim()) onConnectLanHost(lanHostInput.trim());
+                  }}
+                  className="flex flex-wrap gap-2"
+                >
+                  <input
+                    type="text"
+                    value={lanHostInput}
+                    onChange={(e) => setLanHostInput(e.target.value)}
+                    placeholder="Host IP (e.g. 192.168.43.1:3000)"
+                    className="font-mono-num h-9 min-w-[200px] flex-1 rounded-lg border border-white/15 bg-[#0f1623] px-3 text-xs text-white outline-none focus:border-emerald-400"
+                  />
+                  <button
+                    type="submit"
+                    className="h-9 rounded-lg bg-emerald-500 px-4 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Connect Host
+                  </button>
+                </form>
+
+                {lanInfo && lanInfo.addresses.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300">
+                    <span className="font-semibold text-emerald-300">This Host IP:</span>
+                    {lanInfo.addresses.map((addr) => {
+                      const hostPort = `${addr.ip}:${lanInfo.port}`;
+                      const copied = copiedHost === hostPort;
+                      return (
+                        <button
+                          key={hostPort}
+                          type="button"
+                          onClick={() => {
+                            setLanHostInput(hostPort);
+                            handleCopyHost(hostPort);
+                          }}
+                          className="font-mono-num inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/20"
+                          title="Tap to copy & fill IP"
+                        >
+                          <span>{hostPort}</span>
+                          {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <p className="text-[11px] leading-relaxed text-slate-400">
+                  Same network / hotspot setup: 1) Turn on phone hotspot &amp; connect all phones. 2) Start the BlockOps local server on the host PC or Termux (<span className="font-mono-num text-slate-200">npm start</span> or <span className="font-mono-num text-slate-200">start-hotspot</span>). 3) Friends enter the Host IP above and tap <span className="font-semibold text-emerald-300">Connect Host</span>.
+                </p>
+              </div>
+            )}
+          </div>
+
           {errorMsg && (
             <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-950/70 px-3.5 py-2 text-xs font-medium text-rose-200">
               {errorMsg}

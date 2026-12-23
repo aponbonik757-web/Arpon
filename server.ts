@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'http';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -1374,12 +1375,67 @@ setInterval(() => {
   }
 }, 50);
 
+function getLanAddresses(port: number): { ip: string; iface: string; url: string; wsUrl: string }[] {
+  const results: { ip: string; iface: string; url: string; wsUrl: string }[] = [];
+  const nets = os.networkInterfaces();
+  for (const [iface, addrs] of Object.entries(nets)) {
+    if (!addrs) continue;
+    for (const addr of addrs) {
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      if (addr.address.startsWith('169.254.')) continue;
+      results.push({
+        ip: addr.address,
+        iface,
+        url: `http://${addr.address}:${port}`,
+        wsUrl: `ws://${addr.address}:${port}/ws`,
+      });
+    }
+  }
+  // Prefer typical hotspot/private Wi-Fi ranges first (192.168.x.x -> 172.x -> 10.x)
+  results.sort((a, b) => {
+    const score = (ip: string) =>
+      ip.startsWith('192.168.43.') || ip.startsWith('192.168.137.')
+        ? 0
+        : ip.startsWith('192.168.')
+          ? 1
+          : ip.startsWith('10.')
+            ? 2
+            : 3;
+    return score(a.ip) - score(b.ip);
+  });
+  return results;
+}
+
 async function bootstrap() {
   const app = express();
   app.use(express.json());
 
+  // Allow cross-origin LAN / Android APK WebView requests to query local host health & rooms
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, rooms: rooms.size });
+    res.json({ ok: true, rooms: rooms.size, mode: 'blockops-host' });
+  });
+
+  app.get('/api/lan-info', (_req, res) => {
+    const addresses = getLanAddresses(PORT);
+    res.json({
+      ok: true,
+      port: PORT,
+      addresses,
+      primaryUrl: addresses[0]?.url ?? null,
+      primaryHost: addresses[0] ? `${addresses[0].ip}:${PORT}` : null,
+      rooms: rooms.size,
+    });
   });
 
   app.get('/api/rooms', (_req, res) => {
